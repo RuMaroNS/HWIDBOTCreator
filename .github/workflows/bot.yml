@@ -1,35 +1,75 @@
+
 name: Eternal Telegram Bot
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [main, master]
+
   schedule:
-    # Перезапуск каждые 3 часа (0, 3, 6, 9, 12, 15, 18, 21 UTC)
     - cron: '0 */3 * * *'
-  workflow_dispatch: # Позволяет запускать вручную из панели GitHub
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eternal-telegram-bot
+  cancel-in-progress: false
 
 jobs:
   run-bot:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
 
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-    - name: Setup Node.js
-      uses: actions/setup-node@v4
-      with:
-        node-version: 22
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
 
-    - name: Install dependencies
-      run: npm install telegraf @supabase/supabase-js
+      - name: Validate environment
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+        run: |
+          test -n "$BOT_TOKEN" || (echo "BOT_TOKEN is missing" && exit 1)
+          test -n "$SUPABASE_URL" || (echo "SUPABASE_URL is missing" && exit 1)
+          test -n "$SUPABASE_KEY" || (echo "SUPABASE_KEY is missing" && exit 1)
 
-    - name: Run Telegram Bot with Timeout
-      env:
-        BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
-        SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-        SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
-      # Бот работает ровно 2 часа 55 минут, затем мягко завершается, а cron запускает его снова
-      run: |
-        timeout 10500s node index.js || true
-        
+          node -e "
+            const k = process.env.SUPABASE_KEY;
+            try {
+              const p = JSON.parse(
+                Buffer.from(k.split('.')[1], 'base64url').toString()
+              );
+              console.log('Supabase JWT role:', p.role || 'unknown');
+            } catch {
+              console.log('Supabase key format: non-JWT');
+            }
+          "
+
+      - name: Install dependencies
+        run: npm install --no-save telegraf @supabase/supabase-js
+
+      - name: Run Telegram Bot
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+        run: |
+          set +e
+          timeout --signal=SIGTERM --kill-after=30s 10500s node index.js
+          STATUS=$?
+
+          if [ "$STATUS" -eq 124 ] || [ "$STATUS" -eq 0 ]; then
+            echo "Bot stopped normally or reached scheduled timeout."
+            exit 0
+          fi
+
+          echo "Bot crashed with exit code $STATUS"
+          exit "$STATUS"
