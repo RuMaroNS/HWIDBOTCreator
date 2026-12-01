@@ -12,20 +12,47 @@ const KEYS_PER_PAGE = 4;
 const userSessions = {};
 
 // Функция проверки: является ли пользователь админом
+
 async function isAdmin(userId, username) {
     if (String(userId) === SUPER_ADMIN) return true;
-    
-    // Проверяем по ID
-    let { data: adminId } = await supabase.from('bot_admins').select('*').eq('user_id', String(userId));
-    if (adminId && adminId.length > 0) return true;
 
-    // Проверяем по Username (если есть)
-    if (username) {
-        let { data: adminUser } = await supabase.from('bot_admins').select('*').eq('user_id', username.toLowerCase());
-        if (adminUser && adminUser.length > 0) return true;
+    try {
+        const { data: adminId, error: idError } = await supabase
+            .from('bot_admins')
+            .select('user_id')
+            .eq('user_id', String(userId))
+            .limit(1);
+
+        if (idError) {
+            console.error('[Supabase] Admin ID check:', idError.message);
+            return false;
+        }
+
+        if (adminId?.length > 0) return true;
+
+        if (username) {
+            const { data: adminUser, error: usernameError } =
+                await supabase
+                    .from('bot_admins')
+                    .select('user_id')
+                    .eq('user_id', username.replace(/^@/, '').toLowerCase())
+                    .limit(1);
+
+            if (usernameError) {
+                console.error('[Supabase] Admin username check:', usernameError.message);
+                return false;
+            }
+
+            if (adminUser?.length > 0) return true;
+        }
+
+        return false;
+    } catch (err) {
+        console.error('[Supabase] Admin check exception:', err.message);
+        return false;
     }
-    return false;
 }
+
 
 // НАСТОЯЩИЙ СЛУЧАЙНЫЙ ГЕНЕРАТОР КЛЮЧЕЙ (Формат: xxxx-xxxx-xxxx-xxxx)
 function generateKey() {
